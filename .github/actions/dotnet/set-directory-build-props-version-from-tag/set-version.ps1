@@ -5,11 +5,16 @@ param(
 
   [string]$StripVPrefix = "true",
 
-  [string]$FailIfNotSemver = "false"
+  [string]$FailIfNotSemver = "false",
+
+  [AllowEmptyString()]
+  [string]$WorkingDirectory = "."
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+Import-Module -Force ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../../scripts/pwsh/WorkspacePaths.psm1")))
 
 function Test-InputIsTrue {
   param(
@@ -40,9 +45,14 @@ if ($effectiveTag -notmatch $semVerPattern) {
   Write-Warning "Tag '$rawTag' (effective '$effectiveTag') is not semver-like. Continuing."
 }
 
-$files = Get-ChildItem -Path . -Filter Directory.Build.props -File
+$targetDirectory = Resolve-WorkingDirectoryPath `
+  -Value $WorkingDirectory `
+  -WorkspaceRoot ([System.IO.Path]::GetFullPath((Get-Location).Path)) `
+  -MustExist
+
+$files = Get-ChildItem -LiteralPath $targetDirectory -Filter Directory.Build.props -File
 if (-not $files) {
-  throw "Root Directory.Build.props was not found."
+  throw "Directory.Build.props was not found in '$targetDirectory'."
 }
 
 foreach ($file in $files) {

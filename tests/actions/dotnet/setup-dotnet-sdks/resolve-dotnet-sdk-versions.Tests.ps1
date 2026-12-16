@@ -202,6 +202,49 @@ Invoke-TestCase -Name "rejects an unsupported runner type" -ScriptBlock {
   }
 }
 
+Invoke-TestCase -Name "resolves global.json and MTP runner inside working_directory" -ScriptBlock {
+  $testDirectory = New-TestDirectory
+
+  try {
+    $outputPath = Join-Path $testDirectory "github_output.txt"
+    $subDir = Join-Path $testDirectory "csharp"
+    New-Item -ItemType Directory -Force -Path $subDir | Out-Null
+    '{"test":{"runner":"Microsoft.Testing.Platform"}}' |
+      Set-Content -LiteralPath (Join-Path $subDir "global.json")
+    $env:GITHUB_OUTPUT = $outputPath
+    $env:GITHUB_WORKSPACE = $testDirectory
+
+    & $scriptPath -DotnetVersions "10.0.x" -UseGlobalJson "true" -RunnerType "auto" -WorkingDirectory "./csharp/"
+
+    $globalJsonFile = Get-GitHubOutputValue -Path $outputPath -Name "global_json_file"
+    $runnerType = Get-GitHubOutputValue -Path $outputPath -Name "runner_type"
+    Assert-SequenceEqual -Actual $globalJsonFile -Expected @("csharp/global.json") -Message "global_json_file should be prefixed with the normalized working directory."
+    Assert-SequenceEqual -Actual $runnerType -Expected @("mtp") -Message "Auto should detect MTP from global.json inside working_directory."
+  } finally {
+    Remove-Item Env:GITHUB_OUTPUT -ErrorAction SilentlyContinue
+    Remove-Item Env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $testDirectory -Recurse -Force
+  }
+}
+
+Invoke-TestCase -Name "rejects working_directory values outside the workspace" -ScriptBlock {
+  $testDirectory = New-TestDirectory
+
+  try {
+    $outputPath = Join-Path $testDirectory "github_output.txt"
+    $env:GITHUB_OUTPUT = $outputPath
+    $env:GITHUB_WORKSPACE = $testDirectory
+
+    Assert-Throws -ScriptBlock {
+      & $scriptPath -DotnetVersions "10.0.x" -WorkingDirectory "../outside"
+    } -Message "Parent traversal outside workspace should fail."
+  } finally {
+    Remove-Item Env:GITHUB_OUTPUT -ErrorAction SilentlyContinue
+    Remove-Item Env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $testDirectory -Recurse -Force
+  }
+}
+
 Invoke-TestCase -Name "fails when GITHUB_OUTPUT is not available" -ScriptBlock {
   Remove-Item Env:GITHUB_OUTPUT -ErrorAction SilentlyContinue
   Assert-Throws -ScriptBlock { & $scriptPath -DotnetVersions "9.0.x" } -Message "The script should fail when GITHUB_OUTPUT is missing."

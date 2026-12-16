@@ -14,11 +14,16 @@ param(
   [AllowEmptyString()]
   [string]$TestFrameworks = "",
 
-  [string]$RunnerType = "vstest"
+  [string]$RunnerType = "vstest",
+
+  [AllowEmptyString()]
+  [string]$WorkingDirectory = "."
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+Import-Module -Force ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../../scripts/pwsh/WorkspacePaths.psm1")))
 
 function Assert-NotWhiteSpace {
   param(
@@ -32,36 +37,15 @@ function Assert-NotWhiteSpace {
   }
 }
 
-function Get-WorkspacePath {
-  if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE)) {
-    return $env:GITHUB_WORKSPACE.Trim()
-  }
-
-  return (Get-Location).Path
-}
-
-function Resolve-WorkspaceRelativePath {
-  param(
-    [string]$Path
-  )
-
-  Assert-NotWhiteSpace -Value $Path -Name "path"
-
-  if ([System.IO.Path]::IsPathRooted($Path)) {
-    return $Path
-  }
-
-  return (Join-Path (Get-WorkspacePath) $Path)
-}
-
 function Test-NuGetPackageResolved {
   param(
+    [string]$BaseDirectory,
     [string]$PackageId
   )
 
   $packagePrefix = "$PackageId/"
   $assetsFiles = Get-ChildItem `
-    -LiteralPath (Get-WorkspacePath) `
+    -LiteralPath $BaseDirectory `
     -Filter "project.assets.json" `
     -File `
     -Recurse `
@@ -224,7 +208,8 @@ Set-TestEnvironmentVariable `
 Remove-Item Env:\TEST_ENV_VARS -ErrorAction SilentlyContinue
 Remove-Item Env:\TEST_ENV_SECRETS -ErrorAction SilentlyContinue
 
-$coverageSettingsPath = Resolve-WorkspaceRelativePath -Path $CoverageSettingsFile
+$baseDirectory = Resolve-WorkingDirectoryPath -Value $WorkingDirectory -MustExist
+$coverageSettingsPath = Resolve-BaseRelativePath -BaseDirectory $baseDirectory -Path $CoverageSettingsFile
 
 $frameworks = @()
 if (-not [string]::IsNullOrWhiteSpace($TestFrameworks)) {
@@ -264,40 +249,45 @@ $baseTestArgs = if ($normalizedRunnerType -eq "vstest") {
 
 if ($normalizedRunnerType -eq "mtp" -and
     $env:GITHUB_ACTIONS -eq "true" -and
-    (Test-NuGetPackageResolved -PackageId "Microsoft.Testing.Extensions.GitHubActionsReport")) {
+    (Test-NuGetPackageResolved -BaseDirectory $baseDirectory -PackageId "Microsoft.Testing.Extensions.GitHubActionsReport")) {
   Write-Host "Microsoft.Testing.Extensions.GitHubActionsReport detected; enabling the GitHub Actions report."
   $baseTestArgs += "--report-gh"
 }
 
-if ($frameworks.Count -eq 0) {
-  Write-Host "Running $runnerDisplayName tests with coverage for all TFMs."
-  Invoke-DotnetCoverage `
-    -DotnetTestArgs $baseTestArgs `
-    -CoverageOutput $CoverageOutputFile `
-    -CoverageOutputFormat "xml" `
-    -CoverageSettingsPath $coverageSettingsPath
-  return
+Push-Location -LiteralPath $baseDirectory
+try {
+  if ($frameworks.Count -eq 0) {
+    Write-Host "Running $runnerDisplayName tests with coverage for all TFMs."
+    Invoke-DotnetCoverage `
+      -DotnetTestArgs $baseTestArgs `
+      -CoverageOutput $CoverageOutputFile `
+      -CoverageOutputFormat "xml" `
+      -CoverageSettingsPath $coverageSettingsPath
+    return
+  }
+
+  Write-Host "Running $runnerDisplayName tests with coverage for TFMs: $($frameworks -join ', ')"
+
+  $intermediateDir = Join-Path $baseDirectory "coverage-intermediate"
+  New-Item -ItemType Directory -Force -Path $intermediateDir | Out-Null
+
+  $intermediateFiles = @()
+  foreach ($tfm in $frameworks) {
+    $intermediateFile = Join-Path $intermediateDir "$tfm.coverage"
+    $tfmArgs = $baseTestArgs + @("-f", $tfm)
+
+    Invoke-DotnetCoverage `
+      -DotnetTestArgs $tfmArgs `
+      -CoverageOutput $intermediateFile `
+      -CoverageOutputFormat "coverage" `
+      -CoverageSettingsPath $coverageSettingsPath
+
+    $intermediateFiles += $intermediateFile
+  }
+
+  Merge-CoverageFiles `
+    -CoverageFiles $intermediateFiles `
+    -CoverageOutput $CoverageOutputFile
+} finally {
+  Pop-Location
 }
-
-Write-Host "Running $runnerDisplayName tests with coverage for TFMs: $($frameworks -join ', ')"
-
-$intermediateDir = Join-Path (Get-WorkspacePath) "coverage-intermediate"
-New-Item -ItemType Directory -Force -Path $intermediateDir | Out-Null
-
-$intermediateFiles = @()
-foreach ($tfm in $frameworks) {
-  $intermediateFile = Join-Path $intermediateDir "$tfm.coverage"
-  $tfmArgs = $baseTestArgs + @("-f", $tfm)
-
-  Invoke-DotnetCoverage `
-    -DotnetTestArgs $tfmArgs `
-    -CoverageOutput $intermediateFile `
-    -CoverageOutputFormat "coverage" `
-    -CoverageSettingsPath $coverageSettingsPath
-
-  $intermediateFiles += $intermediateFile
-}
-
-Merge-CoverageFiles `
-  -CoverageFiles $intermediateFiles `
-  -CoverageOutput $CoverageOutputFile

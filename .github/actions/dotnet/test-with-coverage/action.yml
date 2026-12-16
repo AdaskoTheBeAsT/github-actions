@@ -43,6 +43,12 @@ inputs:
       in the log. Use for license keys and other credentials the tests need.
     required: false
     default: ""
+  working_directory:
+    description: >-
+      Optional repository-relative directory in which dotnet test and coverage
+      collection run (defaults to the repository root).
+    required: false
+    default: "."
 
 runs:
   using: composite
@@ -61,4 +67,5 @@ runs:
           -ResultsDirectory "${{ inputs.results_directory }}" `
           -CoverageOutputFile "${{ inputs.coverage_output_file }}" `
           -TestFrameworks "${{ inputs.test_frameworks }}" `
-          -RunnerType "${{ inputs.runner_type }}"
+          -RunnerType "${{ inputs.runner_type }}" `
+          -WorkingDirectory "${{ inputs.working_directory }}"

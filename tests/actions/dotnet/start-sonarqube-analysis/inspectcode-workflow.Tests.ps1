@@ -14,9 +14,12 @@ Assert-True -Condition $run.Success -Message "The workflow should define a Power
 $inspectCodeScript = [scriptblock]::Create(($run.Groups["script"].Value -replace '(?m)^ {10}', ''))
 
 function Get-InspectCodeArguments {
-  param([string]$ProjectFilter)
+  param(
+    [string]$ProjectFilter,
+    [string]$WorkingDirectoryFullPath = ""
+  )
 
-  $envNames = @("GITHUB_WORKSPACE", "SOLUTION_NAME", "RESHARPER_REPORT_PATH", "RESHARPER_PROJECT_FILTER")
+  $envNames = @("GITHUB_WORKSPACE", "SOLUTION_NAME", "RESHARPER_REPORT_PATH", "RESHARPER_PROJECT_FILTER", "WORKING_DIRECTORY_FULL_PATH")
   $savedEnv = @{}
   foreach ($name in $envNames) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -29,6 +32,7 @@ function Get-InspectCodeArguments {
     $env:SOLUTION_NAME = "solutions/Test Library.slnx"
     $env:RESHARPER_REPORT_PATH = "CodeQualityResults.xml"
     $env:RESHARPER_PROJECT_FILTER = $ProjectFilter
+    $env:WORKING_DIRECTORY_FULL_PATH = $WorkingDirectoryFullPath
     & $inspectCodeScript
   } finally {
     foreach ($name in $envNames) {
@@ -57,6 +61,14 @@ Invoke-TestCase -Name "passes the caller's library project filter as one argumen
   $defaultArguments = @(Get-InspectCodeArguments -ProjectFilter "")
   $filteredArguments = @(Get-InspectCodeArguments -ProjectFilter "  My Library*  ")
   Assert-SequenceEqual -Actual $filteredArguments -Expected ($defaultArguments + "--project=My Library*") -Message "The project filter should extend, not replace, the source scope."
+}
+
+Invoke-TestCase -Name "resolves solution and report paths inside working_directory" -ScriptBlock {
+  $workspace = Join-Path $repoRoot "workspace with spaces"
+  $subDir = Join-Path $workspace "csharp"
+  $arguments = @(Get-InspectCodeArguments -ProjectFilter "" -WorkingDirectoryFullPath $subDir)
+  Assert-Equal -Actual $arguments[1] -Expected (Join-Path $subDir "solutions/Test Library.slnx") -Message "InspectCode should resolve solution_name relative to working_directory."
+  Assert-Equal -Actual $arguments[2] -Expected "-o=$(Join-Path $subDir 'CodeQualityResults.xml')" -Message "InspectCode should write the report inside working_directory."
 }
 
 Assert-TestFrameworkSuccess

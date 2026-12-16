@@ -305,4 +305,50 @@ Invoke-TestCase -Name "fails when pull request metadata is missing" -ScriptBlock
   }
 }
 
+Invoke-TestCase -Name "resolves settings, report path, and working directory inside a subfolder" -ScriptBlock {
+  $workspace = New-TestDirectory
+  $subDir = Join-Path $workspace "csharp"
+  New-Item -ItemType Directory -Force -Path $subDir | Out-Null
+
+  try {
+    $env:GITHUB_WORKSPACE = $workspace
+    $env:SONAR_TOKEN = "token-value"
+    $global:CapturedSonarScannerArguments = @()
+    $global:CapturedSonarScannerLocation = ""
+
+    function global:dotnet-sonarscanner {
+      param(
+        [Parameter(ValueFromRemainingArguments = $true)]
+        [string[]]$Arguments
+      )
+
+      $global:CapturedSonarScannerLocation = (Get-Location).Path
+      $global:CapturedSonarScannerArguments = @($Arguments)
+    }
+
+    & $scriptPath `
+      -SonarProvider "sonarcloud" `
+      -ProjectKey "demo-project" `
+      -SonarOrganization "demo-org" `
+      -SonarHostUrl "https://sonarcloud.io" `
+      -SettingsFile "SonarQube.Analysis.xml" `
+      -RunReSharperInspectCode "true" `
+      -ReSharperReportPath "CodeQualityResults.xml" `
+      -EventName "push" `
+      -BranchName "main" `
+      -WorkingDirectory "csharp"
+
+    Assert-Equal -Actual $global:CapturedSonarScannerLocation -Expected ([System.IO.Path]::GetFullPath($subDir)) -Message "SonarScanner should execute inside working_directory."
+    Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/s:$(Join-Path $subDir 'SonarQube.Analysis.xml')") -Message "Settings file should resolve relative to working_directory."
+    Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/d:sonar.resharper.cs.reportPath=$(Join-Path $subDir 'CodeQualityResults.xml')") -Message "ReSharper report path should resolve relative to working_directory."
+  } finally {
+    Remove-Item Function:\global:dotnet-sonarscanner -ErrorAction SilentlyContinue
+    Remove-Variable CapturedSonarScannerArguments -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable CapturedSonarScannerLocation -Scope Global -ErrorAction SilentlyContinue
+    Remove-Item Env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
+    Remove-Item Env:SONAR_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $workspace -Recurse -Force
+  }
+}
+
 Assert-TestFrameworkSuccess

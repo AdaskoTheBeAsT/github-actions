@@ -1,0 +1,37 @@
+name: Resolve Working Directory
+description: Validate and normalize a repository-relative working directory and derive standard output paths.
+
+inputs:
+  working_directory:
+    description: >-
+      Optional repository-relative subdirectory (for example "csharp"). Defaults
+      to the repository root (".").
+    required: false
+    default: "."
+  test_results_directory:
+    description: Directory name under working_directory where test results are written
+    required: false
+    default: TestResults
+
+outputs:
+  relative_path:
+    description: Normalized working directory relative to repository root ("." for root)
+    value: ${{ steps.resolve.outputs.relative_path }}
+  full_path:
+    description: Absolute path to the resolved working directory inside the workspace
+    value: ${{ steps.resolve.outputs.full_path }}
+  test_results_glob:
+    description: Workspace-relative glob matching TRX files under test_results_directory
+    value: ${{ steps.resolve.outputs.test_results_glob }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve working directory
+      id: resolve
+      shell: pwsh
+      working-directory: ${{ github.workspace }}
+      run: |
+        & "${{ github.action_path }}/resolve-working-directory.ps1" `
+          -WorkingDirectory "${{ inputs.working_directory }}" `
+          -TestResultsDirectory "${{ inputs.test_results_directory }}"

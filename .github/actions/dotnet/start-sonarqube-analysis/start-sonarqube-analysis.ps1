@@ -39,11 +39,16 @@ param(
   [string]$PullRequestBranch = "",
 
   [AllowEmptyString()]
-  [string]$PullRequestBase = ""
+  [string]$PullRequestBase = "",
+
+  [AllowEmptyString()]
+  [string]$WorkingDirectory = "."
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+Import-Module -Force ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../../scripts/pwsh/WorkspacePaths.psm1")))
 
 function Assert-NotWhiteSpace {
   param(
@@ -55,28 +60,6 @@ function Assert-NotWhiteSpace {
   if ([string]::IsNullOrWhiteSpace($Value)) {
     throw "Input '$Name' is required."
   }
-}
-
-function Get-WorkspacePath {
-  if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE)) {
-    return $env:GITHUB_WORKSPACE.Trim()
-  }
-
-  return (Get-Location).Path
-}
-
-function Resolve-WorkspaceRelativePath {
-  param(
-    [string]$Path
-  )
-
-  Assert-NotWhiteSpace -Value $Path -Name "path"
-
-  if ([System.IO.Path]::IsPathRooted($Path)) {
-    return $Path
-  }
-
-  return (Join-Path (Get-WorkspacePath) $Path)
 }
 
 function Get-NormalizedSonarProvider {
@@ -125,6 +108,8 @@ Assert-NotWhiteSpace -Value $SonarHostUrl -Name "sonar_host_url"
 Assert-NotWhiteSpace -Value $SettingsFile -Name "settings_file"
 Assert-NotWhiteSpace -Value $EventName -Name "event_name"
 
+$baseDirectory = Resolve-WorkingDirectoryPath -Value $WorkingDirectory -MustExist
+
 $resolvedScannerPath = $ScannerPath
 if ([string]::IsNullOrWhiteSpace($resolvedScannerPath)) {
   $resolvedScannerPath = "dotnet-sonarscanner"
@@ -132,7 +117,7 @@ if ([string]::IsNullOrWhiteSpace($resolvedScannerPath)) {
   $resolvedScannerPath = $resolvedScannerPath.Trim()
 }
 
-$settingsPath = Resolve-WorkspaceRelativePath -Path $SettingsFile
+$settingsPath = Resolve-BaseRelativePath -BaseDirectory $baseDirectory -Path $SettingsFile
 $beginArguments = @(
   "begin",
   "/k:$ProjectKey",
@@ -146,7 +131,7 @@ if ($normalizedSonarProvider -eq "sonarcloud") {
 
 if (Test-InputIsTrue -Value $RunReSharperInspectCode) {
   Assert-NotWhiteSpace -Value $ReSharperReportPath -Name "resharper_report_path"
-  $resharperReportFullPath = Resolve-WorkspaceRelativePath -Path $ReSharperReportPath
+  $resharperReportFullPath = Resolve-BaseRelativePath -BaseDirectory $baseDirectory -Path $ReSharperReportPath
   $beginArguments += "/d:sonar.resharper.cs.reportPath=$resharperReportFullPath"
 }
 
@@ -169,4 +154,9 @@ if ($EventName.Equals("pull_request", [System.StringComparison]::OrdinalIgnoreCa
 }
 
 Write-Host "Starting $normalizedSonarProvider analysis for event '$EventName'."
-& $resolvedScannerPath @beginArguments
+Push-Location -LiteralPath $baseDirectory
+try {
+  & $resolvedScannerPath @beginArguments
+} finally {
+  Pop-Location
+}

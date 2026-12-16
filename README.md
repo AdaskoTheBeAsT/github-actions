@@ -39,7 +39,8 @@ This workflow performs its own `actions/checkout`, so the calling workflow does 
 - annotated tag → skips the package pack and upload path
 
 #### Inputs
-- `solution_name` (required): solution to restore, build, test, and pack
+- `solution_name` (required): solution to restore, build, test, and pack (relative to `working_directory`)
+- `working_directory`: optional repository-relative subdirectory containing the .NET solution, `global.json`, `Directory.Build.props`, `SonarQube.Analysis.xml`, and `coverage.settings.xml` (for example `csharp` in a polyglot repository); defaults to `.` (repository root)
 - `runs_on`: GitHub Actions runner label, for example `ubuntu-latest` or `windows-latest`
 - `sonar_provider`: `sonarcloud` or `sonarqube`, defaults to `sonarcloud`
 - `sonar_project_key` (required): Sonar project key
@@ -341,6 +342,9 @@ The four .NET global tools used by the workflow are installed into version-scope
 
 ## Composite actions
 
+### 📁 `.github/actions/shared/resolve-working-directory`
+Validates and normalizes a repository-relative `working_directory` (backed by `scripts/pwsh/WorkspacePaths.psm1`) and outputs `relative_path`, `full_path`, and `test_results_glob`.
+
 ### 🏷️ `.github/actions/dotnet/detect-lightweight-tag`
 Detects whether a ref points to a lightweight git tag and exposes `is_lightweight_tag`.
 
@@ -379,6 +383,7 @@ Use repository secrets when a sensitive value is repo-specific:
 ### ⚙️ Repository variables
 Use repository variables for non-sensitive workflow inputs:
 - `SOLUTION_NAME`
+- `WORKING_DIRECTORY`
 - `RUNS_ON`
 - `SONAR_PROVIDER`
 - `SONAR_PROJECT_KEY`

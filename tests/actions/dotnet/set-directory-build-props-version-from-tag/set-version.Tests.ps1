@@ -115,4 +115,39 @@ Invoke-TestCase -Name "fails when semver-like validation is required and the tag
   }
 }
 
+Invoke-TestCase -Name "updates Directory.Build.props inside working_directory" -ScriptBlock {
+  $testDirectory = New-TestDirectory
+
+  try {
+    $subDir = Join-Path $testDirectory "csharp"
+    New-Item -ItemType Directory -Force -Path $subDir | Out-Null
+    $propsPath = Join-Path $subDir "Directory.Build.props"
+    Set-Content -LiteralPath $propsPath -Encoding utf8NoBOM -Value @'
+<Project>
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>
+'@
+
+    $outputPath = Join-Path $testDirectory "github_output.txt"
+    Push-Location $testDirectory
+    try {
+      $env:GITHUB_OUTPUT = $outputPath
+      & $scriptPath -Tag "v2.3.4" -StripVPrefix "true" -FailIfNotSemver "true" -WorkingDirectory "csharp"
+    } finally {
+      Remove-Item Env:GITHUB_OUTPUT -ErrorAction SilentlyContinue
+      Pop-Location
+    }
+
+    $xml = New-Object System.Xml.XmlDocument
+    $xml.Load($propsPath)
+    $versionNodes = $xml.SelectNodes("/Project/PropertyGroup/Version")
+    Assert-Equal -Actual $versionNodes.Item(0).InnerText -Expected "2.3.4" -Message "The Version node in working_directory should be updated."
+    Assert-Match -Actual (Get-Content -Raw -LiteralPath $outputPath) -Pattern "version=2\.3\.4" -Message "The GitHub output file was not updated."
+  } finally {
+    Remove-Item -LiteralPath $testDirectory -Recurse -Force
+  }
+}
+
 Assert-TestFrameworkSuccess

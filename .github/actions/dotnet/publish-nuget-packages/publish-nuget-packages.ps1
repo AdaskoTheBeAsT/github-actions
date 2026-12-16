@@ -9,6 +9,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+Import-Module -Force ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../../scripts/pwsh/WorkspacePaths.psm1")))
+
 function Assert-NotWhiteSpace {
   param(
     [AllowNull()]
@@ -21,33 +23,11 @@ function Assert-NotWhiteSpace {
   }
 }
 
-function Get-WorkspacePath {
-  if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE)) {
-    return $env:GITHUB_WORKSPACE.Trim()
-  }
-
-  return (Get-Location).Path
-}
-
-function Resolve-WorkspaceRelativePath {
-  param(
-    [string]$Path
-  )
-
-  Assert-NotWhiteSpace -Value $Path -Name "path"
-
-  if ([System.IO.Path]::IsPathRooted($Path)) {
-    return $Path
-  }
-
-  return (Join-Path (Get-WorkspacePath) $Path)
-}
-
 Assert-NotWhiteSpace -Value $PackageOutputDirectory -Name "package_output_directory"
 Assert-NotWhiteSpace -Value $NugetSourceUrl -Name "nuget_source_url"
 Assert-NotWhiteSpace -Value $env:NUGET_API_KEY -Name "nuget_api_key"
 
-$resolvedOutputDirectory = Resolve-WorkspaceRelativePath -Path $PackageOutputDirectory
+$resolvedOutputDirectory = Resolve-BaseRelativePath -BaseDirectory (Get-WorkspacePath) -Path $PackageOutputDirectory
 $packages = @(Get-ChildItem -Path $resolvedOutputDirectory -Filter "*.nupkg" -File | Where-Object {
   $_.Name -notlike "*.snupkg" -and $_.Name -notlike "*.symbols.nupkg"
 })
