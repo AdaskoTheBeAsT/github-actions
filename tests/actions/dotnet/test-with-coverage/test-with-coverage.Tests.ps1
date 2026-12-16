@@ -77,7 +77,7 @@ Invoke-TestCase -Name "runs MTP solution tests through dotnet-coverage" -ScriptB
 
     Assert-Equal -Actual $global:CapturedCoverageArguments[0] -Expected "collect" -Message "MTP should be wrapped by dotnet-coverage collect."
     Assert-True -Condition ($global:CapturedCoverageArguments[1] -like 'dotnet test --solution "src/My Solution.sln"*') -Message "MTP should use the --solution option followed by the quoted solution path."
-    Assert-True -Condition ($global:CapturedCoverageArguments[1] -like '*--report-trx*') -Message "MTP should request TRX reports."
+    Assert-True -Condition ($global:CapturedCoverageArguments[1] -like '*--report-xunit-trx*') -Message "MTP should request TRX reports."
     Assert-True -Condition ($global:CapturedCoverageArguments[1] -notlike '*--report-gh*') -Message "MTP should not request the GitHub report when its extension is unavailable."
     Assert-True -Condition ($global:CapturedCoverageArguments[1] -notlike '*--logger*') -Message "MTP should not use the VSTest logger option."
     Assert-True -Condition ($global:CapturedCoverageArguments[1] -notlike '*--coverage*') -Message "MTP should let the outer dotnet-coverage process collect coverage."
@@ -201,6 +201,44 @@ Invoke-TestCase -Name "fails when an env entry uses an invalid variable name" -S
     } -Message "The script should fail when an env entry name is not a valid environment variable name."
   } finally {
     Remove-Item Env:TEST_ENV_SECRETS -ErrorAction SilentlyContinue
+  }
+}
+
+Invoke-TestCase -Name "runs dotnet-coverage inside working_directory and resolves coverage settings there" -ScriptBlock {
+  $workspace = New-TestDirectory
+  $subDir = Join-Path $workspace "csharp"
+  New-Item -ItemType Directory -Force -Path $subDir | Out-Null
+
+  try {
+    $env:GITHUB_WORKSPACE = $workspace
+    $global:CapturedCoverageArguments = @()
+    $global:CapturedCoverageLocation = ""
+
+    function global:dotnet-coverage {
+      param(
+        [Parameter(ValueFromRemainingArguments = $true)]
+        [string[]]$Arguments
+      )
+
+      $global:CapturedCoverageLocation = (Get-Location).Path
+      $global:CapturedCoverageArguments = @($Arguments)
+      $global:LASTEXITCODE = 0
+    }
+
+    & $scriptPath `
+      -SolutionName "Axon.sln" `
+      -CoverageSettingsFile "coverage.settings.xml" `
+      -RunnerType "mtp" `
+      -WorkingDirectory "csharp"
+
+    Assert-Equal -Actual $global:CapturedCoverageLocation -Expected ([System.IO.Path]::GetFullPath($subDir)) -Message "dotnet-coverage should execute inside working_directory."
+    Assert-True -Condition ($global:CapturedCoverageArguments -contains (Join-Path $subDir "coverage.settings.xml")) -Message "Coverage settings should resolve relative to working_directory."
+  } finally {
+    Remove-Item Function:\global:dotnet-coverage -ErrorAction SilentlyContinue
+    Remove-Variable CapturedCoverageArguments -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable CapturedCoverageLocation -Scope Global -ErrorAction SilentlyContinue
+    Remove-Item Env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $workspace -Recurse -Force
   }
 }
 

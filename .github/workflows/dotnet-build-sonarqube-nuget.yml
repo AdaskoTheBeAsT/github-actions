@@ -7,6 +7,15 @@ on:
         description: Path to the solution file to restore, build, test, and pack
         required: true
         type: string
+      working_directory:
+        description: >-
+          Optional repository-relative subdirectory containing the .NET
+          solution, global.json, Directory.Build.props, and settings files (for
+          example "csharp" in a polyglot repository). Defaults to the
+          repository root.
+        required: false
+        type: string
+        default: "."
       runs_on:
         description: GitHub Actions runner label to use for the job
         required: false
@@ -232,6 +241,13 @@ jobs:
         with:
           fetch-depth: 0 # Shallow clones should be disabled for a better relevancy of analysis
 
+      - name: Resolve working directory
+        id: working_dir
+        uses: AdaskoTheBeAsT/github-actions/.github/actions/shared/resolve-working-directory@v2
+        with:
+          working_directory: ${{ inputs.working_directory }}
+          test_results_directory: ${{ env.TEST_RESULTS_DIRECTORY }}
+
       - name: Resolve .NET global tool versions
         id: tool_versions
         shell: pwsh
@@ -365,6 +381,7 @@ jobs:
           use_global_json: ${{ inputs.use_global_json }}
           show_info: ${{ inputs.show_dotnet_info }}
           runner_type: ${{ inputs.runner_type }}
+          working_directory: ${{ steps.working_dir.outputs.relative_path }}
 
       - name: Add .NET tool directories to PATH
         shell: pwsh
@@ -381,6 +398,7 @@ jobs:
         with:
           tag: ${{ github.ref_name }}
           strip_v_prefix: ${{ inputs.strip_v_prefix }}
+          working_directory: ${{ steps.working_dir.outputs.relative_path }}
 
       - name: Show version
         if: steps.lightweight_tag.outputs.is_lightweight_tag == 'true'
@@ -448,6 +466,7 @@ jobs:
 
       - name: Restore dependencies
         shell: pwsh
+        working-directory: ${{ steps.working_dir.outputs.relative_path }}
         run: |
           dotnet restore "${{ inputs.solution_name }}"
 
@@ -471,9 +490,11 @@ jobs:
           pull_request_key: ${{ github.event.number }}
           pull_request_branch: ${{ github.head_ref }}
           pull_request_base: ${{ github.base_ref }}
+          working_directory: ${{ steps.working_dir.outputs.relative_path }}
 
       - name: Build solution
         shell: pwsh
+        working-directory: ${{ steps.working_dir.outputs.relative_path }}
         env:
           STRICT_BUILD: ${{ inputs.strict_build }}
         run: |
@@ -499,17 +520,21 @@ jobs:
           runner_type: ${{ steps.setup_dotnet.outputs.runner_type }}
           env_vars: ${{ inputs.test_env }}
           env_secrets: ${{ secrets.test_env_secrets }}
+          working_directory: ${{ steps.working_dir.outputs.relative_path }}
 
       - name: Run ReSharper InspectCode
         if: inputs.run_resharper_inspectcode
         continue-on-error: true
         shell: pwsh
+        working-directory: ${{ steps.working_dir.outputs.relative_path }}
         env:
           SOLUTION_NAME: ${{ inputs.solution_name }}
           RESHARPER_PROJECT_FILTER: ${{ inputs.resharper_project_filter }}
+          WORKING_DIRECTORY_FULL_PATH: ${{ steps.working_dir.outputs.full_path }}
         run: |
-          $solutionPath = Join-Path $env:GITHUB_WORKSPACE $env:SOLUTION_NAME
-          $reportPath = Join-Path $env:GITHUB_WORKSPACE $env:RESHARPER_REPORT_PATH
+          $baseDirectory = if ([string]::IsNullOrWhiteSpace($env:WORKING_DIRECTORY_FULL_PATH)) { $env:GITHUB_WORKSPACE } else { $env:WORKING_DIRECTORY_FULL_PATH }
+          $solutionPath = Join-Path $baseDirectory $env:SOLUTION_NAME
+          $reportPath = Join-Path $baseDirectory $env:RESHARPER_REPORT_PATH
           $inspectCodeArguments = @(
             "inspectcode"
             $solutionPath
@@ -526,6 +551,7 @@ jobs:
 
       - name: End Sonar analysis
         shell: pwsh
+        working-directory: ${{ steps.working_dir.outputs.relative_path }}
         env:
           SONAR_TOKEN: ${{ secrets.sonar_token }}
         run: |
@@ -538,7 +564,7 @@ jobs:
           check_name: Test Results
           comment_mode: off
           files: |
-            ${{ env.TEST_RESULTS_DIRECTORY }}/**/*.trx
+            ${{ steps.working_dir.outputs.test_results_glob }}
 
       - name: Publish test results on Windows
         if: always() && inputs.publish_test_results && runner.os == 'Windows'
@@ -547,7 +573,7 @@ jobs:
           check_name: Test Results
           comment_mode: off
           files: |
-            ${{ env.TEST_RESULTS_DIRECTORY }}/**/*.trx
+            ${{ steps.working_dir.outputs.test_results_glob }}
 
       - name: Publish test results on macOS
         if: always() && inputs.publish_test_results && runner.os == 'macOS'
@@ -556,26 +582,34 @@ jobs:
           check_name: Test Results
           comment_mode: off
           files: |
-            ${{ env.TEST_RESULTS_DIRECTORY }}/**/*.trx
+            ${{ steps.working_dir.outputs.test_results_glob }}
 
       - name: Generate coverage report
-        if:
-          always() && inputs.publish_coverage_report && hashFiles('coverage.xml') !=
-          ''
+        id: generate_coverage_report
+        if: always() && inputs.publish_coverage_report
         shell: pwsh
+        env:
+          WORKING_DIRECTORY_FULL_PATH: ${{ steps.working_dir.outputs.full_path }}
         run: |
+          $coverageFile = Join-Path $env:WORKING_DIRECTORY_FULL_PATH $env:COVERAGE_REPORT_FILE
+          if (-not (Test-Path -LiteralPath $coverageFile -PathType Leaf)) {
+            Write-Host "Coverage file '$coverageFile' not found; skipping report generation."
+            "generated=false" >> $env:GITHUB_OUTPUT
+            return
+          }
+
           $reportDirectory = Join-Path $env:GITHUB_WORKSPACE $env:COVERAGE_REPORT_DIRECTORY
-          $coverageFile = Join-Path $env:GITHUB_WORKSPACE $env:COVERAGE_REPORT_FILE
 
           reportgenerator `
             -reports:$coverageFile `
             -targetdir:$reportDirectory `
             -reporttypes:"Html;MarkdownSummaryGithub"
+          "generated=true" >> $env:GITHUB_OUTPUT
 
       - name: Upload coverage report artifact
         if:
-          always() && inputs.publish_coverage_report && hashFiles('coverage.xml') !=
-          ''
+          always() && inputs.publish_coverage_report &&
+          steps.generate_coverage_report.outputs.generated == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-report
@@ -583,8 +617,8 @@ jobs:
 
       - name: Add coverage summary to workflow summary
         if:
-          always() && inputs.publish_coverage_report && hashFiles('coverage.xml') !=
-          ''
+          always() && inputs.publish_coverage_report &&
+          steps.generate_coverage_report.outputs.generated == 'true'
         shell: pwsh
         run: |
           $reportDirectory = Join-Path $env:GITHUB_WORKSPACE $env:COVERAGE_REPORT_DIRECTORY
@@ -599,6 +633,7 @@ jobs:
       - name: Build solution in Release for packaging
         if: steps.lightweight_tag.outputs.is_lightweight_tag == 'true'
         shell: pwsh
+        working-directory: ${{ steps.working_dir.outputs.relative_path }}
         run: |
           dotnet build "${{ inputs.solution_name }}" `
             --no-restore `
@@ -608,6 +643,7 @@ jobs:
       - name: Pack NuGet packages
         if: steps.lightweight_tag.outputs.is_lightweight_tag == 'true'
         shell: pwsh
+        working-directory: ${{ steps.working_dir.outputs.relative_path }}
         run: |
           $outputDirectory = Join-Path $env:GITHUB_WORKSPACE "${{ inputs.package_output_directory }}"
           New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null

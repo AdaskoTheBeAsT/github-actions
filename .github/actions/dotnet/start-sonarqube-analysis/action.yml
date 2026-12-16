@@ -62,6 +62,12 @@ inputs:
     description: Pull request target branch
     required: false
     default: ""
+  working_directory:
+    description: >-
+      Optional repository-relative directory in which Sonar analysis runs and
+      relative settings/report paths are resolved (defaults to repository root).
+    required: false
+    default: "."
 
 runs:
   using: composite
@@ -87,4 +93,5 @@ runs:
           -BranchName "${{ inputs.branch_name }}" `
           -PullRequestKey "${{ inputs.pull_request_key }}" `
           -PullRequestBranch "${{ inputs.pull_request_branch }}" `
-          -PullRequestBase "${{ inputs.pull_request_base }}"
+          -PullRequestBase "${{ inputs.pull_request_base }}" `
+          -WorkingDirectory "${{ inputs.working_directory }}"

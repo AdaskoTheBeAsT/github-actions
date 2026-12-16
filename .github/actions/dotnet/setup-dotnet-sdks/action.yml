@@ -6,7 +6,7 @@ inputs:
     description: Comma-separated list of one or more .NET SDK versions to install
     required: false
   use_global_json:
-    description: When 'true', also install the SDK version from the root global.json
+    description: When 'true', also install the SDK version from global.json
     required: false
     default: "false"
   show_info:
@@ -15,10 +15,16 @@ inputs:
     default: "true"
   runner_type:
     description: >-
-      Test runner to use: auto, vstest, or mtp. Auto selects mtp when the root
+      Test runner to use: auto, vstest, or mtp. Auto selects mtp when
       global.json configures Microsoft.Testing.Platform; otherwise vstest.
     required: false
     default: auto
+  working_directory:
+    description: >-
+      Optional repository-relative directory containing global.json (defaults to
+      the repository root).
+    required: false
+    default: "."
 
 outputs:
   runner_type:
@@ -35,7 +41,8 @@ runs:
         & "${{ github.action_path }}/resolve-dotnet-sdk-versions.ps1" `
           -DotnetVersions "${{ inputs.dotnet_versions }}" `
           -UseGlobalJson "${{ inputs.use_global_json }}" `
-          -RunnerType "${{ inputs.runner_type }}"
+          -RunnerType "${{ inputs.runner_type }}" `
+          -WorkingDirectory "${{ inputs.working_directory }}"
 
     - name: Setup .NET SDKs
       uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5
@@ -46,4 +53,5 @@ runs:
     - name: Show .NET environment info
       if: ${{ fromJSON(inputs.show_info) }}
       shell: pwsh
+      working-directory: ${{ inputs.working_directory || '.' }}
       run: dotnet --info

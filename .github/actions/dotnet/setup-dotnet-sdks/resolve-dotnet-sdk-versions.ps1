@@ -7,11 +7,16 @@ param(
   [string]$UseGlobalJson = "false",
 
   [AllowEmptyString()]
-  [string]$RunnerType = "auto"
+  [string]$RunnerType = "auto",
+
+  [AllowEmptyString()]
+  [string]$WorkingDirectory = "."
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+Import-Module -Force ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../../scripts/pwsh/WorkspacePaths.psm1")))
 
 function Test-InputIsTrue {
   param(
@@ -45,18 +50,13 @@ function Get-NormalizedDotnetVersions {
   return $versions
 }
 
-function Get-WorkspacePath {
-  if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE)) {
-    return $env:GITHUB_WORKSPACE.Trim()
-  }
-
-  return (Get-Location).Path
-}
-
 function Get-ResolvedRunnerType {
   param(
     [AllowEmptyString()]
-    [string]$RequestedRunnerType
+    [string]$RequestedRunnerType,
+
+    [Parameter(Mandatory = $true)]
+    [string]$WorkingDirectoryPath
   )
 
   $normalizedRunnerType = $RequestedRunnerType.Trim().ToLowerInvariant()
@@ -68,7 +68,7 @@ function Get-ResolvedRunnerType {
     return $normalizedRunnerType
   }
 
-  $globalJsonPath = Join-Path (Get-WorkspacePath) "global.json"
+  $globalJsonPath = Join-Path $WorkingDirectoryPath "global.json"
   if (-not (Test-Path -LiteralPath $globalJsonPath -PathType Leaf)) {
     return "vstest"
   }
@@ -130,11 +130,17 @@ if ([string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT)) {
   throw "GITHUB_OUTPUT is not set."
 }
 
+$normalizedWorkingDirectory = Get-NormalizedWorkingDirectory -Value $WorkingDirectory
+$workingDirectoryPath = Resolve-WorkingDirectoryPath -Value $WorkingDirectory
 $versions = @(Get-NormalizedDotnetVersions -MultipleVersions $DotnetVersions)
-$resolvedRunnerType = Get-ResolvedRunnerType -RequestedRunnerType $RunnerType
+$resolvedRunnerType = Get-ResolvedRunnerType -RequestedRunnerType $RunnerType -WorkingDirectoryPath $workingDirectoryPath
 $globalJsonFile = ""
 if (Test-InputIsTrue -Value $UseGlobalJson) {
-  $globalJsonFile = "global.json"
+  $globalJsonFile = if ([string]::IsNullOrEmpty($normalizedWorkingDirectory)) {
+    "global.json"
+  } else {
+    "$normalizedWorkingDirectory/global.json"
+  }
 }
 
 if ($versions.Count -eq 0 -and [string]::IsNullOrWhiteSpace($globalJsonFile)) {
