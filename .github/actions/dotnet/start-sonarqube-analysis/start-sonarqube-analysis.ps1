@@ -132,7 +132,7 @@ if ($normalizedSonarProvider -eq "sonarcloud") {
 if (Test-InputIsTrue -Value $RunReSharperInspectCode) {
   Assert-NotWhiteSpace -Value $ReSharperReportPath -Name "resharper_report_path"
   $resharperReportFullPath = Resolve-BaseRelativePath -BaseDirectory $baseDirectory -Path $ReSharperReportPath
-  $beginArguments += "/d:sonar.resharper.cs.reportPath=$resharperReportFullPath"
+  $beginArguments += "/d:sonar.sarifReportPaths=$resharperReportFullPath"
 }
 
 if ($EventName.Equals("pull_request", [System.StringComparison]::OrdinalIgnoreCase)) {

@@ -69,6 +69,14 @@ on:
         required: false
         type: string
         default: ""
+      resharper_severity:
+        description: >-
+          Minimal ReSharper InspectCode severity level to report (INFO, HINT,
+          SUGGESTION, WARNING, or ERROR). Defaults to WARNING so style
+          suggestions do not inflate Sonar SARIF security findings.
+        required: false
+        type: string
+        default: WARNING
       publish_test_results:
         description: When true, publish TRX test results to GitHub checks
         required: false
@@ -232,7 +240,7 @@ jobs:
       ContinuousIntegrationBuild: ${{ inputs.deterministic_build }}
       COVERAGE_REPORT_DIRECTORY: coverage-report
       COVERAGE_REPORT_FILE: coverage.xml
-      RESHARPER_REPORT_PATH: CodeQualityResults.xml
+      RESHARPER_REPORT_PATH: CodeQualityResults.sarif
       TEST_RESULTS_DIRECTORY: TestResults
 
     steps:
@@ -256,6 +264,7 @@ jobs:
           REQUESTED_RESHARPER: ${{ inputs.tool_version_resharper }}
           REQUESTED_DOTNET_COVERAGE: ${{ inputs.tool_version_dotnet_coverage }}
           REQUESTED_REPORTGENERATOR: ${{ inputs.tool_version_reportgenerator }}
+          RUN_RESHARPER_INSPECTCODE: ${{ inputs.run_resharper_inspectcode }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -285,9 +294,11 @@ jobs:
 
           $tools = [ordered]@{
             sonar_scanner = @{ PackageId = 'dotnet-sonarscanner'; Requested = $env:REQUESTED_SONAR_SCANNER }
-            resharper = @{ PackageId = 'JetBrains.ReSharper.GlobalTools'; Requested = $env:REQUESTED_RESHARPER }
             dotnet_coverage = @{ PackageId = 'dotnet-coverage'; Requested = $env:REQUESTED_DOTNET_COVERAGE }
             reportgenerator = @{ PackageId = 'dotnet-reportgenerator-globaltool'; Requested = $env:REQUESTED_REPORTGENERATOR }
+          }
+          if ($env:RUN_RESHARPER_INSPECTCODE -eq 'true') {
+            $tools['resharper'] = @{ PackageId = 'JetBrains.ReSharper.GlobalTools'; Requested = $env:REQUESTED_RESHARPER }
           }
 
           $resolved = New-Object System.Collections.Generic.List[object]
@@ -530,16 +541,26 @@ jobs:
         env:
           SOLUTION_NAME: ${{ inputs.solution_name }}
           RESHARPER_PROJECT_FILTER: ${{ inputs.resharper_project_filter }}
+          RESHARPER_SEVERITY: ${{ inputs.resharper_severity }}
           WORKING_DIRECTORY_FULL_PATH: ${{ steps.working_dir.outputs.full_path }}
         run: |
           $baseDirectory = if ([string]::IsNullOrWhiteSpace($env:WORKING_DIRECTORY_FULL_PATH)) { $env:GITHUB_WORKSPACE } else { $env:WORKING_DIRECTORY_FULL_PATH }
           $solutionPath = Join-Path $baseDirectory $env:SOLUTION_NAME
           $reportPath = Join-Path $baseDirectory $env:RESHARPER_REPORT_PATH
+          $severity = if ([string]::IsNullOrWhiteSpace($env:RESHARPER_SEVERITY)) { "WARNING" } else { $env:RESHARPER_SEVERITY.Trim().ToUpperInvariant() }
+          if ($severity -notin @("INFO", "HINT", "SUGGESTION", "WARNING", "ERROR")) {
+            throw "Input 'resharper_severity' must be one of: INFO, HINT, SUGGESTION, WARNING, ERROR."
+          }
+
           $inspectCodeArguments = @(
             "inspectcode"
             $solutionPath
             "-o=$reportPath"
-            "--format=Xml"
+            "--format=Sarif"
+            "--no-build"
+            "--no-swea"
+            "--severity=$severity"
+            "--properties=RunAnalyzers=false"
             "--include=**/*.cs;**/*.fs;**/*.fsi;**/*.vb;**/*.razor;**/*.cshtml;**/*.vbhtml;**/*.xaml;**/*.axaml"
             "--exclude=**/bin/**;**/obj/**;**/.nuget/packages/**"
           )

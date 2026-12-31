@@ -10,7 +10,7 @@ Reset-TestFramework
 Invoke-TestCase -Name "starts pull request analysis with pull request arguments" -ScriptBlock {
   $workingDirectory = New-TestDirectory
   $expectedSettingsPath = Join-Path $workingDirectory "config\SonarQube.Analysis.xml"
-  $expectedReportPath = Join-Path $workingDirectory "reports\CodeQualityResults.xml"
+  $expectedReportPath = Join-Path $workingDirectory "reports\CodeQualityResults.sarif"
 
   try {
     $env:GITHUB_WORKSPACE = $workingDirectory
@@ -33,7 +33,7 @@ Invoke-TestCase -Name "starts pull request analysis with pull request arguments"
       -SonarHostUrl "https://sonar.example.com" `
       -SettingsFile "config/SonarQube.Analysis.xml" `
       -RunReSharperInspectCode "true" `
-      -ReSharperReportPath "reports/CodeQualityResults.xml" `
+      -ReSharperReportPath "reports/CodeQualityResults.sarif" `
       -EventName "pull_request" `
       -PullRequestKey "42" `
       -PullRequestBranch "feature/my-change" `
@@ -45,7 +45,7 @@ Invoke-TestCase -Name "starts pull request analysis with pull request arguments"
     Assert-True -Condition ($global:CapturedSonarScannerArguments -contains '/d:sonar.pullrequest.branch=feature/my-change') -Message "The pull request branch argument was not passed."
     Assert-True -Condition ($global:CapturedSonarScannerArguments -contains '/d:sonar.pullrequest.base=main') -Message "The pull request base argument was not passed."
     Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/s:$expectedSettingsPath") -Message "The settings file path should be resolved from the workspace."
-    Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/d:sonar.resharper.cs.reportPath=$expectedReportPath") -Message "The ReSharper report path should be resolved from the workspace."
+    Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/d:sonar.sarifReportPaths=$expectedReportPath") -Message "The ReSharper SARIF report path should be resolved from the workspace."
     Assert-True -Condition (-not ($global:CapturedSonarScannerArguments -match '^/d:sonar\.token=')) -Message "The Sonar token should not be passed as a CLI argument."
   } finally {
     Remove-Item Function:\global:dotnet-sonarscanner -ErrorAction SilentlyContinue
@@ -79,7 +79,7 @@ Invoke-TestCase -Name "starts branch analysis with branch argument" -ScriptBlock
       -SonarHostUrl "https://sonar.example.com" `
       -SettingsFile "SonarQube.Analysis.xml" `
       -RunReSharperInspectCode "true" `
-      -ReSharperReportPath "CodeQualityResults.xml" `
+      -ReSharperReportPath "CodeQualityResults.sarif" `
       -EventName "push" `
       -BranchName "main"
 
@@ -198,11 +198,11 @@ Invoke-TestCase -Name "skips the ReSharper report argument when the flag is fals
       -SonarHostUrl "https://sonar.example.com" `
       -SettingsFile "SonarQube.Analysis.xml" `
       -RunReSharperInspectCode "false" `
-      -ReSharperReportPath "CodeQualityResults.xml" `
+      -ReSharperReportPath "CodeQualityResults.sarif" `
       -EventName "push" `
       -BranchName "main"
 
-    Assert-True -Condition (-not ($global:CapturedSonarScannerArguments -match "resharper")) -Message "The ReSharper report argument should be omitted when the path is empty."
+    Assert-True -Condition (-not ($global:CapturedSonarScannerArguments -match "sarifReportPaths|resharper")) -Message "The ReSharper SARIF report argument should be omitted when the flag is false."
   } finally {
     Remove-Item Function:\global:dotnet-sonarscanner -ErrorAction SilentlyContinue
     Remove-Variable CapturedSonarScannerArguments -Scope Global -ErrorAction SilentlyContinue
@@ -294,7 +294,7 @@ Invoke-TestCase -Name "fails when pull request metadata is missing" -ScriptBlock
         -SonarHostUrl "https://sonar.example.com" `
         -SettingsFile "SonarQube.Analysis.xml" `
         -RunReSharperInspectCode "true" `
-        -ReSharperReportPath "CodeQualityResults.xml" `
+        -ReSharperReportPath "CodeQualityResults.sarif" `
         -EventName "pull_request" `
         -PullRequestKey "42"
     } -Message "The script should fail when pull request metadata is incomplete."
@@ -333,14 +333,14 @@ Invoke-TestCase -Name "resolves settings, report path, and working directory ins
       -SonarHostUrl "https://sonarcloud.io" `
       -SettingsFile "SonarQube.Analysis.xml" `
       -RunReSharperInspectCode "true" `
-      -ReSharperReportPath "CodeQualityResults.xml" `
+      -ReSharperReportPath "CodeQualityResults.sarif" `
       -EventName "push" `
       -BranchName "main" `
       -WorkingDirectory "csharp"
 
     Assert-Equal -Actual $global:CapturedSonarScannerLocation -Expected ([System.IO.Path]::GetFullPath($subDir)) -Message "SonarScanner should execute inside working_directory."
     Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/s:$(Join-Path $subDir 'SonarQube.Analysis.xml')") -Message "Settings file should resolve relative to working_directory."
-    Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/d:sonar.resharper.cs.reportPath=$(Join-Path $subDir 'CodeQualityResults.xml')") -Message "ReSharper report path should resolve relative to working_directory."
+    Assert-True -Condition ($global:CapturedSonarScannerArguments -contains "/d:sonar.sarifReportPaths=$(Join-Path $subDir 'CodeQualityResults.sarif')") -Message "ReSharper SARIF report path should resolve relative to working_directory."
   } finally {
     Remove-Item Function:\global:dotnet-sonarscanner -ErrorAction SilentlyContinue
     Remove-Variable CapturedSonarScannerArguments -Scope Global -ErrorAction SilentlyContinue

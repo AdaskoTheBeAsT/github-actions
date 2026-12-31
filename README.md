@@ -50,8 +50,9 @@ This workflow performs its own `actions/checkout`, so the calling workflow does 
 - `show_dotnet_info`: run `dotnet --info`
 - `runner_type`: `auto` (default), `vstest`, or `mtp`; auto selects MTP when
   root `global.json` sets `test.runner` to `Microsoft.Testing.Platform`
-- `run_resharper_inspectcode`: run ReSharper InspectCode on .NET source and view files and include its XML report in Sonar analysis. The inspection excludes `bin`, `obj`, and `.nuget/packages`; InspectCode can still load dependencies and other files to understand the solution.
+- `run_resharper_inspectcode`: run ReSharper InspectCode on .NET source and view files and include its SARIF report (`CodeQualityResults.sarif`) in Sonar analysis via `sonar.sarifReportPaths`. Runs with `--format=Sarif`, `--no-build`, `--no-swea`, `--properties=RunAnalyzers=false`, and `--severity`, excluding `bin`, `obj`, and `.nuget/packages`. Set to `false` to skip resolving, caching, installing, and running `JetBrains.ReSharper.GlobalTools`.
 - `resharper_project_filter`: optional ReSharper project name or wildcard, for example `AdaskoTheBeAsT.Interop.COM` to inspect the library without its test project. Leave empty to inspect source across the solution.
+- `resharper_severity`: minimal ReSharper InspectCode severity level to report (`INFO`, `HINT`, `SUGGESTION`, `WARNING`, or `ERROR`); defaults to `WARNING` so style suggestions do not inflate Sonar SARIF security findings.
 - `publish_test_results`: publish TRX results to GitHub checks
 - `publish_coverage_report`: generate and publish coverage HTML and workflow summary
 - `sonar_host_url`: Sonar server URL, defaults to `https://sonarcloud.io`
@@ -124,6 +125,7 @@ You do not need to define every repository variable. Some inputs already have de
 - `SHOW_DOTNET_INFO` → defaults to `true`
 - `RUNNER_TYPE` → defaults to `auto`
 - `RUN_RESHARPER_INSPECTCODE` → defaults to `true`
+- `RESHARPER_SEVERITY` → defaults to `WARNING`
 - `PUBLISH_TEST_RESULTS` → defaults to `true`
 - `PUBLISH_COVERAGE_REPORT` → defaults to `true`
 - `SONAR_HOST_URL` → defaults to `https://sonarcloud.io`
@@ -393,6 +395,7 @@ Use repository variables for non-sensitive workflow inputs:
 - `SHOW_DOTNET_INFO`
 - `RUNNER_TYPE`
 - `RUN_RESHARPER_INSPECTCODE`
+- `RESHARPER_SEVERITY`
 - `PUBLISH_TEST_RESULTS`
 - `PUBLISH_COVERAGE_REPORT`
 - `SONAR_HOST_URL`
