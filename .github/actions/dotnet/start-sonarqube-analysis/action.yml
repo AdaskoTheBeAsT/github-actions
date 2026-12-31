@@ -28,11 +28,11 @@ inputs:
     required: false
     default: dotnet-sonarscanner
   run_resharper_inspectcode:
-    description: When true, include the ReSharper InspectCode XML report in Sonar analysis
+    description: When true, include the ReSharper InspectCode SARIF report in Sonar analysis
     required: false
     default: "false"
   resharper_report_path:
-    description: Path to the ReSharper InspectCode XML report
+    description: Path to the ReSharper InspectCode SARIF report
     required: false
     default: ""
   event_name:

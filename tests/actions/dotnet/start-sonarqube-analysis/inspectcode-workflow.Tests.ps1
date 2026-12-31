@@ -16,10 +16,11 @@ $inspectCodeScript = [scriptblock]::Create(($run.Groups["script"].Value -replace
 function Get-InspectCodeArguments {
   param(
     [string]$ProjectFilter,
+    [string]$Severity = "",
     [string]$WorkingDirectoryFullPath = ""
   )
 
-  $envNames = @("GITHUB_WORKSPACE", "SOLUTION_NAME", "RESHARPER_REPORT_PATH", "RESHARPER_PROJECT_FILTER", "WORKING_DIRECTORY_FULL_PATH")
+  $envNames = @("GITHUB_WORKSPACE", "SOLUTION_NAME", "RESHARPER_REPORT_PATH", "RESHARPER_PROJECT_FILTER", "RESHARPER_SEVERITY", "WORKING_DIRECTORY_FULL_PATH")
   $savedEnv = @{}
   foreach ($name in $envNames) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -30,8 +31,9 @@ function Get-InspectCodeArguments {
   try {
     $env:GITHUB_WORKSPACE = Join-Path $repoRoot "workspace with spaces"
     $env:SOLUTION_NAME = "solutions/Test Library.slnx"
-    $env:RESHARPER_REPORT_PATH = "CodeQualityResults.xml"
+    $env:RESHARPER_REPORT_PATH = "CodeQualityResults.sarif"
     $env:RESHARPER_PROJECT_FILTER = $ProjectFilter
+    $env:RESHARPER_SEVERITY = $Severity
     $env:WORKING_DIRECTORY_FULL_PATH = $WorkingDirectoryFullPath
     & $inspectCodeScript
   } finally {
@@ -41,18 +43,23 @@ function Get-InspectCodeArguments {
   }
 }
 
-Invoke-TestCase -Name "inspects source across the solution and writes the Sonar XML report by default" -ScriptBlock {
+Invoke-TestCase -Name "inspects source across the solution and writes the Sonar SARIF report with fast defaults" -ScriptBlock {
+  Assert-True -Condition $workflowContent.Contains("RESHARPER_REPORT_PATH: CodeQualityResults.sarif") -Message "The workflow should configure CodeQualityResults.sarif as the ReSharper report path."
   $workspace = Join-Path $repoRoot "workspace with spaces"
-  $reportPath = Join-Path $workspace "CodeQualityResults.xml"
+  $reportPath = Join-Path $workspace "CodeQualityResults.sarif"
   $arguments = @(Get-InspectCodeArguments -ProjectFilter " ")
   Assert-SequenceEqual -Actual $arguments -Expected @(
     "inspectcode"
     (Join-Path $workspace "solutions/Test Library.slnx")
     "-o=$reportPath"
-    "--format=Xml"
+    "--format=Sarif"
+    "--no-build"
+    "--no-swea"
+    "--severity=WARNING"
+    "--properties=RunAnalyzers=false"
     "--include=**/*.cs;**/*.fs;**/*.fsi;**/*.vb;**/*.razor;**/*.cshtml;**/*.vbhtml;**/*.xaml;**/*.axaml"
     "--exclude=**/bin/**;**/obj/**;**/.nuget/packages/**"
-  ) -Message "InspectCode should receive the solution, report, and source scope as separate arguments."
+  ) -Message "InspectCode should receive the solution, SARIF report, fast flags, and source scope as separate arguments."
 }
 
 Invoke-TestCase -Name "passes the caller's library project filter as one argument" -ScriptBlock {
@@ -63,12 +70,30 @@ Invoke-TestCase -Name "passes the caller's library project filter as one argumen
   Assert-SequenceEqual -Actual $filteredArguments -Expected ($defaultArguments + "--project=My Library*") -Message "The project filter should extend, not replace, the source scope."
 }
 
+Invoke-TestCase -Name "normalizes resharper_severity and rejects unsupported values" -ScriptBlock {
+  $body = $step.Groups["body"].Value
+  Assert-True -Condition $body.Contains('RESHARPER_SEVERITY: ${{ inputs.resharper_severity }}') -Message "The resharper_severity workflow input should be passed to the step."
+  $arguments = @(Get-InspectCodeArguments -ProjectFilter "" -Severity "  error  ")
+  Assert-True -Condition ($arguments -contains "--severity=ERROR") -Message "InspectCode should normalize custom resharper_severity values."
+  Assert-Throws -ScriptBlock {
+    Get-InspectCodeArguments -ProjectFilter "" -Severity "CRITICAL"
+  } -Message "InspectCode step should reject invalid resharper_severity values."
+}
+
+Invoke-TestCase -Name "skips resolving JetBrains.ReSharper.GlobalTools when run_resharper_inspectcode is false" -ScriptBlock {
+  $toolStep = [regex]::Match($workflowContent, '(?m)^      - name: Resolve \.NET global tool versions\r?\n(?<body>(?:^ {8}.*\r?\n|^\r?\n)+)')
+  Assert-True -Condition $toolStep.Success -Message "The workflow should define the global tool version resolution step."
+  $toolBody = $toolStep.Groups["body"].Value
+  Assert-True -Condition $toolBody.Contains('RUN_RESHARPER_INSPECTCODE: ${{ inputs.run_resharper_inspectcode }}') -Message "Tool resolution step should receive RUN_RESHARPER_INSPECTCODE."
+  Assert-True -Condition $toolBody.Contains("if (`$env:RUN_RESHARPER_INSPECTCODE -eq 'true')") -Message "Tool resolution step should only resolve JetBrains.ReSharper.GlobalTools when InspectCode is enabled."
+}
+
 Invoke-TestCase -Name "resolves solution and report paths inside working_directory" -ScriptBlock {
   $workspace = Join-Path $repoRoot "workspace with spaces"
   $subDir = Join-Path $workspace "csharp"
   $arguments = @(Get-InspectCodeArguments -ProjectFilter "" -WorkingDirectoryFullPath $subDir)
   Assert-Equal -Actual $arguments[1] -Expected (Join-Path $subDir "solutions/Test Library.slnx") -Message "InspectCode should resolve solution_name relative to working_directory."
-  Assert-Equal -Actual $arguments[2] -Expected "-o=$(Join-Path $subDir 'CodeQualityResults.xml')" -Message "InspectCode should write the report inside working_directory."
+  Assert-Equal -Actual $arguments[2] -Expected "-o=$(Join-Path $subDir 'CodeQualityResults.sarif')" -Message "InspectCode should write the SARIF report inside working_directory."
 }
 
 Assert-TestFrameworkSuccess
